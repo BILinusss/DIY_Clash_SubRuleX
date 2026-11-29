@@ -1,42 +1,60 @@
-# 基础配置
-#port: 7890             # HTTP 代理端口
-#socks-port: 7891       # SOCKS5 代理端口
-mixed-port: 7897       # HTTP + SOCKS5 混合端口（推荐用这个）
-#allow-lan: true
-#bind-address: "*"      # 允许局域网为 true 时启用
-mode: rule             # 运行模式：rule / global / direct
-log-level: info
-ipv6: false            # 是否允许内核接受 IPv6 流量
-unified-delay: true    # 统一延迟计算
-tcp-concurrent: true   # 并发连接多个 IP，优先使用最快连接
-find-process-mode: strict
-external-controller: "127.0.0.1:9090"   # 外部控制 API 地址
+# =====================================================================
+# Mihomo（原 Clash Meta）新手模板
+#
+# 适用内核：按 mihomo v1.19.34（MetaCubeX/mihomo Meta 分支 0455d0d）的语法编写。
+# 每个键都能在 https://wiki.metacubex.one/ 或 Meta 分支 docs/config.yaml 中查到。
+# 用法：
+#   在 clash_rules.ini 文件中，选择 clash_rule_base 属性并引用链接。
+#
+# =====================================================================
 
-# TUN 虚拟网卡配置
+# ---------- 1. 基础设置 ----------
+mixed-port: 7897        # 本机 HTTP + SOCKS5 混合代理端口，系统代理 / 浏览器插件填 127.0.0.1:7890
+allow-lan: true         # 允许局域网其他设备使用本机代理；为 false 时代理端口只监听 127.0.0.1
+bind-address: "*"       # 允许局域网为 true 时启用
+mode: rule              # 运行模式：rule 规则 / global 全局 / direct 全部直连
+log-level: info         # 日志等级：silent / error / warning / info / debug
+#ipv6: false            # 是否允许内核接受 IPv6 流量
+unified-delay: true     # 统一延迟。测出来的结果“是你希望看到的，也就是时延会更快”
+tcp-concurrent: true    # TCP并发，当有多个 dns 时，会解析出所有 IP 地址进行连接，默认使用第一个解析成功的 IP
+find-process-mode: strict
+
+# ---------- 2. TUN 虚拟网卡配置 ----------
 tun:
   enable: true
   stack: mixed        # system / gvisor / mixed（推荐 mixed）
-  dns-hijack:         # 劫持发往 53 端口的 DNS 请求，交由内核 DNS 模块处理
-    - "any:53"
-    - "tcp://any:53"
   auto-route: true      # 自动设置系统路由，将流量导入 TUN
   auto-redirect: false      # 是否自动重定向 TCP 链接（主要用于 Linux）
   auto-detect-interface: true    # 自动检测出站网卡，避免路由环路
+  dns-hijack:     # 劫持发往 53 端口的 DNS 请求，交由内核 DNS 模块处理
+    - "any:53"
+    - "tcp://any:53"
+  mtu: 1500
+  device: Mihomo
+  strict-route: true
 
-# DNS 配置
+# ---------- 3. GEO 数据（GEOSITE / GEOIP 规则依赖的数据库） ----------
+# 默认从 github.com 下载，部分网络下不稳定；首次下载失败会导致整份配置加载失败。
+# 可以换成官方 Wiki 示例使用的 jsDelivr 镜像（testingcf.jsdelivr.net）。
+# 文件来自 MetaCubeX/meta-rules-dat 仓库的 release 分支。
+geodata-mode: false     # false = GEOIP 使用 mmdb 格式（下方 mmdb），true = 使用 dat 格式（下方 geoip）
+geo-auto-update: true   # 定时更新 GEO 数据；下载或校验失败时保留旧文件
+geo-update-interval: 24 # 更新间隔，单位：小时
+geox-url:
+  geoip: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat"
+  geosite: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat"
+  mmdb: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb"
+  asn: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb"
+
+# ---------- 4. DNS（针对大陆网络：国内域名用国内加密 DNS） ----------
 dns:
   enable: true
-  listen: "127.0.0.1:5335"
   ipv6: false   # 建议关闭，防止 IPv6 导致的分流不稳定
+  listen: "127.0.0.1:5335"
   use-system-hosts: false
-  respect-rules: true
-  default-nameserver:      # 用于解析 DNS 服务器自身域名
-    - "tls://223.5.5.5"
-    - "tls://119.29.29.29"
-  enhanced-mode: fake-ip         # 关键配置：fake-ip 模式（推荐）
-  fake-ip-range: 198.18.0.1/16  # 分配给域名的假 IP 段
-  fake-ip-filter-mode: blacklist
-  fake-ip-filter:   # 这些域名不用 fake-ip（本地网络、时间同步、系统网络检测等）
+  enhanced-mode: fake-ip            # 关键配置：fake-ip 模式（推荐）
+  fake-ip-range: "198.18.0.1/16"    # 分配给域名的假 IP 段
+  fake-ip-filter:            # 这些域名不分配假 IP（局域网设备、时间同步、系统网络检测等）
     - "+.lan"
     - "+.local"
     - "+.localhost"
@@ -47,9 +65,19 @@ dns:
     - "+.msftconnecttest.com"
     - "+.msftncsi.com"
     - "+.market.xiaomi.com"
-
-  # 国内 / 海外域名 DNS 分流
-  nameserver-policy:
+  fake-ip-filter-mode: blacklist
+  respect-rules: false            # DNS 查询不走分流规则，直接连下面的 DNS 服务器
+  default-nameserver:             # 只用来解析下面 DoH 服务器自身的域名，必须是纯 IP（可加密）
+    - "tls://223.5.5.5"
+    - "tls://119.29.29.29"
+  nameserver:                     # 默认解析服务器（国内 DoH）
+    - "https://dns.alidns.com/dns-query"   # 阿里 DoH（国内）
+    - "https://doh.pub/dns-query"   # 腾讯 DoH（国内）
+    - "https://223.6.6.6/dns-query#h3=true"   # 阿里 DoH，强制 HTTP/3
+  proxy-server-nameserver:        # 专门解析「节点服务器域名」，避免节点域名解析依赖节点本身
+    - "https://dns.alidns.com/dns-query"
+    - "https://doh.pub/dns-query"
+  nameserver-policy:              # 按域名指定 DNS；官方建议用它替代已废弃的 fallback-filter.geosite
     "geosite:cn,private":
       - "https://dns.alidns.com/dns-query"
       - "https://doh.pub/dns-query"
@@ -58,46 +86,29 @@ dns:
       - "https://dns.google/dns-query"
       - "https://dns.quad9.net/dns-query"
     "geosite:category-ads-all": rcode://success
-
-  # 默认 DNS
-  nameserver:
-    - "https://dns.alidns.com/dns-query"   # 阿里 DoH（国内）
-    - "https://doh.pub/dns-query"   # 腾讯 DoH（国内）
-    - "https://223.6.6.6/dns-query#h3=true"   # 阿里 DoH，强制 HTTP/3
-
-  # 代理节点域名专用 DNS
-  proxy-server-nameserver:
-    - "https://dns.alidns.com/dns-query"
-    - "https://doh.pub/dns-query"
-
-  # DIRECT 出口专用 DNS
-  direct-nameserver:
+  direct-nameserver:     # DIRECT 出口专用 DNS
     - "tls://223.5.5.5"
     - "tls://119.29.29.29"
     - "tls://114.114.114.114"
-
-  # 备用 DNS
-  fallback:
+  fallback:     # 备用 DNS
     - "https://cloudflare-dns.com/dns-query"   # Cloudflare DoH（国外）
     - "https://dns.google/dns-query"   # Google DoH（国外）
     - "https://dns.quad9.net/dns-query"   # Quad9 DoH（国外）
     - "https://101.101.101.101/dns-query"
-
-  # 备用 DNS 过滤
-  fallback-filter:
+  fallback-filter:     # 备用 DNS 过滤
     geoip: true
     geoip-code: CN
     ipcidr:
-      - 240.0.0.0/4
-      - 127.0.0.1/32
-      - 0.0.0.0/32
+      - "240.0.0.0/4"
+      - "127.0.0.1/32"
+      - "0.0.0.0/32"
 
-# 配置文件管理
+# ---------- 5. # 配置文件管理 ----------
 profile:
   store-selected: true
   store-fake-ip: true
 
-# 域名 / 流量嗅探
+# ---------- 6. # 域名 / 流量嗅探 ----------
 sniffer:
   enable: true
   parse-pure-ip: true
@@ -109,13 +120,3 @@ sniffer:
       ports: [443, 8443]
     QUIC:
       ports: [443, 8443]
-
-# Geo 地理数据配置
-geodata-mode: true
-geo-auto-update: true
-geo-update-interval: 24
-geox-url:        # 自定义 Geo 数据下载地址
-  geoip: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat"
-  geosite: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat"
-  mmdb: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb"
-  asn: "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/GeoLite2-ASN.mmdb"
