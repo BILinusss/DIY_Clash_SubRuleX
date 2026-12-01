@@ -66,7 +66,7 @@ dns:
     - "+.msftncsi.com"
     - "+.market.xiaomi.com"
   fake-ip-filter-mode: blacklist
-  respect-rules: false            # DNS 查询不走分流规则，直接连下面的 DNS 服务器
+  respect-rules: true            # DNS 查询走分流规则，不直接连下面的 DNS 服务器
   default-nameserver:             # 只用来解析下面 DoH 服务器自身的域名，必须是纯 IP（可加密）
     - "tls://223.5.5.5"
     - "tls://119.29.29.29"
